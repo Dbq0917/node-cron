@@ -274,6 +274,22 @@ day of week    0-7 (0 or 7 is Sunday, or use names)
 
 - `utcOffset`: [OPTIONAL] - Analogous to `utcOffset` from `CronJob` parameters.
 
+The `CronTime` facade keeps the constructor, thrown errors and the
+`toString()`/`toJSON()` field structure unchanged. Its internals are split into
+reusable pieces:
+
+- `CronExpression` parses an expression string (via `parseCronFields`), answers
+  wall-clock match questions (`matches`, `matchesMinute`, `matchesDay`) and
+  renders the canonical fields with `toJSON()`/`toString()`. It needs only the
+  expression string, so parser and matching tests no longer construct a full
+  `CronTime` with time-zone parameters.
+- `CronNextRunCalculator` implements the next-run advancement algorithm,
+  including the Daylight Saving Time corrections. It takes a `CronExpression`
+  plus a start date and optional zone.
+- `CronTime` accepts an optional fourth `CronNextRunPlanner` argument, so the
+  next-run segment can be replaced with a custom strategy while parsing and
+  serialization stay untouched.
+
 ## 💢 Gotchas
 
 - Both JS `Date` and Luxon `DateTime` objects don't guarantee millisecond precision due to computation delays. This module excludes millisecond precision for standard cron syntax but allows execution date specification through JS `Date` or Luxon `DateTime` objects. However, specifying a precise future execution time, such as adding a millisecond to the current time, may not always work due to these computation delays. It's observed that delays less than 4-5 ms might lead to inconsistencies. While we could limit all date granularity to seconds, we've chosen to allow greater precision but advise users of potential issues.

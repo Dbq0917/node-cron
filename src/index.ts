@@ -3,6 +3,17 @@ import { CronTime } from './time';
 
 export { CronJob } from './job';
 export { CronTime } from './time';
+export { CronExpression } from './cron/expression';
+export { createCronFields, parseCronFields } from './cron/parser';
+export type { CronFields } from './cron/parser';
+export { CronNextRunCalculator } from './cron/next-run';
+export type { CronNextRunPlanner } from './cron/next-run';
+export type {
+	CustomDateTime,
+	CustomZone,
+	NextRunStart,
+	NextRunTimeZone
+} from './cron/types';
 
 export {
 	CronCallback,
