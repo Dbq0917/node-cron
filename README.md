@@ -74,9 +74,35 @@ task.getStatus();     // 'stopped' | 'idle' | 'running' | 'destroyed'
 task.execute();       // run now (does not affect getStatus / isBusy / noOverlap / maxExecutions)
 task.getNextRun();    // next scheduled Date, or null
 task.lastRun();       // { date, result } or { date, error }, or null
+task.getStats();      // run/success/failure counts, streak, last time and duration
 ```
 
 `execute()` forces the attached function to run immediately. It intentionally stays outside the scheduler state machine: it can run on a stopped task, does not flip `getStatus()` / `isBusy()`, does not participate in `noOverlap`, and does not count toward `maxExecutions`. See [Task Lifecycle](https://nodecron.com/task-lifecycle#execute).
+
+## Execution Statistics
+
+Every task keeps compact, fixed-size counters for scheduled and manual runs. Query a snapshot with `getStats()` (aliases: `stats()`, `getExecutionStats()`, `getStatistics()`):
+
+```javascript
+const stats = task.getStats();
+// {
+//   runs: 19,
+//   successes: 2,
+//   failures: 17,
+//   consecutiveFailures: 17,
+//   lastRunAt: Date,
+//   lastDurationMs: 42,
+//   lastError: Error('boom'),
+//   lastStatus: 'failure',
+//   lastFailureAt: Date,
+//   lastSuccessAt: Date,
+//   ...
+// }
+```
+
+`consecutiveFailures` resets after a success, so a repeatedly failing job is one visible streak instead of dozens of unrelated log lines. `lastRun()` also carries `durationMs`, `startedAt`, and `consecutiveFailures`. The failure event context exposes `consecutiveFailures`, `durationMs`, and a `stats` snapshot.
+
+Statistics are O(1) counters: no per-run history is retained, so memory stays flat over long-running processes. `cron.getTaskStats(id)` returns one task's snapshot and `cron.getAllTaskStats()` returns snapshots for all registered tasks.
 
 ## Events
 

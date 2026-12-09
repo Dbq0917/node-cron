@@ -10,6 +10,7 @@ import { LocalizedTime } from '../../time/localized-time';
 import logger, { Logger } from '../../logger';
 import { TimeMatcher } from '../../time/time-matcher';
 import { RunCoordinator, SkipReason, resolveRunCoordinator } from '../../coordinator/run-coordinator';
+import { ExecutionStats, TaskStats, executionDurationMs } from '../execution-stats';
 
 // fileURLToPath(import.meta.url) works on every ESM-capable Node (unlike
 // import.meta.dirname, which requires >= 20.11). The CJS build rewrites it to
@@ -37,6 +38,8 @@ class BackgroundScheduledTask implements ScheduledTask{
   // The last actual execution, mirrored in the parent from the daemon's
   // forwarded finished/failed events.
   private _lastRun: LastRun | null = null;
+  // Fixed-size counters mirrored from the forwarded daemon events.
+  private _stats = new ExecutionStats();
   // Tracked separately from stateMachine.state, which a 'task:stopped' message
   // overwrites before the kill decision runs, hiding whether a run is still live.
   private executing = false;
@@ -71,11 +74,30 @@ class BackgroundScheduledTask implements ScheduledTask{
       if (context?.execution?.reason === 'scheduled') this.runCount++;
       this.executing = true;
       this.currentExecution = context?.execution;
+      if (this.currentExecution && !this.currentExecution.startedAt) {
+        // The daemon sends its started event just before the runner stamps the
+        // precise start time. Keep a parent-side fallback so a daemon crash
+        // mid-run can still report a measurable duration.
+        this.currentExecution.startedAt = context.triggeredAt;
+      }
+      this._stats.recordStarted(context?.execution);
     });
     // Mirror the last actual execution from the daemon's events. Both carry the
     // execution's own timestamps, so lastRun reflects the real run time.
-    this.on('execution:finished', (context) => { this.executing = false; this.currentExecution = undefined; this.recordLastRun(context.execution); });
-    this.on('execution:failed', (context) => { this.executing = false; this.currentExecution = undefined; this.recordLastRun(context.execution); });
+    this.on('execution:finished', (context) => {
+      this.executing = false;
+      this.currentExecution = undefined;
+      this.recordExecution(context.execution, true);
+      context.durationMs = this._lastRun?.durationMs;
+    });
+    this.on('execution:failed', (context) => {
+      this.executing = false;
+      this.currentExecution = undefined;
+      this.recordExecution(context.execution, false);
+      context.consecutiveFailures = this._stats.currentConsecutiveFailures;
+      context.durationMs = this._lastRun?.durationMs;
+      context.stats = this.getStats();
+    });
     // The logger lives in the parent process: it cannot cross the fork
     // boundary. The daemon runs with a no-op logger and forwards events, and
     // this process logs from those events using the configured logger.
@@ -140,14 +162,44 @@ class BackgroundScheduledTask implements ScheduledTask{
     return this._lastRun;
   }
 
+  getStats(): TaskStats {
+    return this._stats.snapshot();
+  }
+
+  stats(): TaskStats {
+    return this.getStats();
+  }
+
+  getExecutionStats(): TaskStats {
+    return this.getStats();
+  }
+
+  getStatistics(): TaskStats {
+    return this.getStats();
+  }
+
   // Record the last actual execution from a forwarded event. Timestamps may
   // arrive as ISO strings over IPC, so coerce them back to Date and prefer the
   // execution's own finish/start time over any tick check.
-  private recordLastRun(execution?: Execution){
+  private recordExecution(execution: Execution | undefined, success: boolean){
     if (!execution) return;
+    this._stats.recordSettled(execution, success);
     const raw = execution.finishedAt ?? execution.startedAt;
     const date = raw ? new Date(raw) : new Date();
-    const lastRun: LastRun = { date };
+    const startedAt = execution.startedAt ? new Date(execution.startedAt) : undefined;
+    const durationMs = executionDurationMs(execution);
+    const lastRun: LastRun = {
+      date,
+      consecutiveFailures: this._stats.currentConsecutiveFailures
+    };
+    if (startedAt) lastRun.startedAt = startedAt;
+    if (durationMs !== null) {
+      lastRun.durationMs = durationMs;
+      Object.defineProperty(lastRun, "duration", {
+        value: durationMs,
+        enumerable: false,
+      });
+    }
     if (execution.error) {
       lastRun.error = execution.error;
     } else {

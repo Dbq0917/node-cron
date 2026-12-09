@@ -237,10 +237,37 @@ export const getTasks = registry.all;
  */
 export const getTask = registry.get;
 
+/**
+ * Returns a point-in-time statistics snapshot for one task, or `undefined` if
+ * the task is not registered.
+ */
+export function getTaskStats(taskId: string): ReturnType<ScheduledTask['getStats']> | undefined {
+  return getTask(taskId)?.getStats();
+}
+
+/**
+ * Returns statistics snapshots for every registered task, keyed by task id.
+ */
+export function getAllTaskStats(): Map<string, ReturnType<ScheduledTask['getStats']>> {
+  const result = new Map<string, ReturnType<ScheduledTask['getStats']>>();
+  for (const [id, task] of getTasks()) {
+    result.set(id, task.getStats());
+  }
+  return result;
+}
+
+/** Alias for {@link getTaskStats}. */
+export const getTaskStatistics = getTaskStats;
+/** Alias for {@link getAllTaskStats}. */
+export const getTasksStats = getAllTaskStats;
+/** Alias for {@link getAllTaskStats}. */
+export const getStats = getAllTaskStats;
+
 export { setLogger } from './logger';
 export { setRunCoordinator } from './coordinator/run-coordinator';
 
 export type { ScheduledTask, TaskFn, TaskContext, TaskOptions, LastRun } from './tasks/scheduled-task';
+export type { TaskStats, TaskStatistics, TaskMetrics } from './tasks/execution-stats';
 export type { Logger } from './logger';
 export type { ParsedFields, DetailedValidation, CronFieldError } from './pattern/validation/pattern-validation';
 export type { RunCoordinator, SkipReason } from './coordinator/run-coordinator';
@@ -253,6 +280,11 @@ export interface NodeCron {
   parse: typeof parse;
   getTasks: typeof getTasks;
   getTask: typeof getTask;
+  getTaskStats: typeof getTaskStats;
+  getAllTaskStats: typeof getAllTaskStats;
+  getTaskStatistics: typeof getTaskStatistics;
+  getTasksStats: typeof getTasksStats;
+  getStats: typeof getStats;
   setLogger: typeof setLogger;
   setRunCoordinator: typeof setRunCoordinator;
   shutdown: typeof shutdown;
@@ -266,6 +298,11 @@ export const nodeCron: NodeCron = {
   parse,
   getTasks,
   getTask,
+  getTaskStats,
+  getAllTaskStats,
+  getTaskStatistics,
+  getTasksStats,
+  getStats,
   setLogger,
   setRunCoordinator,
   shutdown,

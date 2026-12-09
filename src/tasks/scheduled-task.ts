@@ -1,5 +1,6 @@
 import { Logger } from "../logger";
 import { RunCoordinator, SkipReason } from "../coordinator/run-coordinator";
+import type { TaskStats } from "./execution-stats";
 
 /**
  * Represents an event triggered by a cron job.
@@ -20,6 +21,12 @@ export type TaskContext = {
   reason?: SkipReason;
   /** The daemon's exit error. Present only on `task:failed`. */
   error?: Error;
+  /** Consecutive failures after this failed execution. Present only on `execution:failed`. */
+  consecutiveFailures?: number;
+  /** Duration of this execution in milliseconds. Present only on `execution:finished` / `execution:failed` when measurable. */
+  durationMs?: number;
+  /** A point-in-time statistics snapshot. Present only on `execution:failed`. */
+  stats?: TaskStats;
 }
 
 export type TaskEvent =
@@ -137,6 +144,14 @@ export type LastRun = {
   date: Date;
   result?: unknown;
   error?: Error;
+  /** When the execution started, when available. */
+  startedAt?: Date;
+  /** Execution duration in milliseconds, when measurable. */
+  durationMs?: number;
+  /** Alias for {@link LastRun.durationMs}. */
+  duration?: number;
+  /** Consecutive failures as of this run. */
+  consecutiveFailures?: number;
 }
 
 export type TaskFn = (context: TaskContext) => any | Promise<any>;
@@ -181,6 +196,20 @@ export interface ScheduledTask {
    * checked.
    */
   lastRun(): LastRun | null;
+
+  /**
+   * A point-in-time snapshot of execution statistics: how many runs started,
+   * how many succeeded / failed, consecutive failures, last run time, last
+   * duration, and last error. The scheduler stores only fixed-size counters,
+   * so this does not grow with the number of executions.
+   */
+  getStats(): TaskStats;
+  /** Alias for {@link ScheduledTask.getStats}. */
+  stats(): TaskStats;
+  /** Alias for {@link ScheduledTask.getStats}. */
+  getExecutionStats(): TaskStats;
+  /** Alias for {@link ScheduledTask.getStats}. */
+  getStatistics(): TaskStats;
 
   /** Unref the internal timers so the process can exit naturally. */
   unref(): void;

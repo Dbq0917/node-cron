@@ -7,6 +7,7 @@ import { StateMachine } from "./state-machine";
 import logger, { Logger } from "../logger";
 import { LocalizedTime } from "../time/localized-time";
 import { resolveRunCoordinator, SkipReason } from "../coordinator/run-coordinator";
+import { ExecutionStats, TaskStats, executionDurationMs } from "./execution-stats";
 
 class TaskEmitter extends EventEmitter{}
 
@@ -38,6 +39,8 @@ export class InlineScheduledTask implements ScheduledTask {
   // The last actual execution. Recorded when a run really finishes or fails,
   // keyed off the execution's own timestamps rather than the tick that armed it.
   private _lastRun: LastRun | null = null;
+  // Fixed-size counters; no per-run history is retained.
+  private _stats = new ExecutionStats();
 
   constructor(cronExpression: string, taskFn: TaskFn, options?: TaskOptions){
     this.emitter = new TaskEmitter();
@@ -63,21 +66,31 @@ export class InlineScheduledTask implements ScheduledTask {
         if(execution.reason === 'scheduled'){
           this.changeState('running');
         }
+        // The runner assigns the precise start time immediately after this
+        // hook, but expose it now so execution:started listeners and stats can
+        // observe it while the task is still running.
+        if (!execution.startedAt) execution.startedAt = new Date();
+        this._stats.recordStarted(execution);
         this.emit('execution:started', this.createContext(date, execution));
         return true;
       },
       onFinished: (date: Date, execution: Execution) => {
+        this.recordExecution(execution, true);
         if(execution.reason === 'scheduled'){
           this.changeState('idle');
         }
-        this.recordLastRun(execution);
         this.emit('execution:finished', this.createContext(date, execution));
         return true;
       },
       onError: (date: Date, error: Error, execution: Execution) => {
+        // Record first: a throwing custom logger must not lose the failure.
+        this.recordExecution(execution, false);
         this.logger.error(error);
-        this.recordLastRun(execution);
-        this.emit('execution:failed', this.createContext(date, execution));
+        const context = this.createContext(date, execution);
+        context.consecutiveFailures = this._stats.currentConsecutiveFailures;
+        context.durationMs = this._lastRun?.durationMs;
+        context.stats = this.getStats();
+        this.emit('execution:failed', context);
         this.changeState('idle');
       },
       onOverlap: (date: Date) => {
@@ -156,13 +169,44 @@ export class InlineScheduledTask implements ScheduledTask {
     return this._lastRun;
   }
 
+  getStats(): TaskStats {
+    return this._stats.snapshot();
+  }
+
+  stats(): TaskStats {
+    return this.getStats();
+  }
+
+  getExecutionStats(): TaskStats {
+    return this.getStats();
+  }
+
+  getStatistics(): TaskStats {
+    return this.getStats();
+  }
+
   // Capture the real execution time (when the task finished running) along with
   // its result or error. The runner always sets `finishedAt` the moment the
   // task settles (see scheduler/runner.ts) before invoking the finished/failed
   // hooks, so it reflects the actual execution, not a tick check.
-  private recordLastRun(execution: Execution){
-    const date = execution.finishedAt!;
-    const lastRun: LastRun = { date };
+  private recordExecution(execution: Execution, success: boolean){
+    this._stats.recordSettled(execution, success);
+    const date = execution.finishedAt ?? execution.startedAt ?? new Date();
+    const durationMs = executionDurationMs(execution);
+    const lastRun: LastRun = {
+      date,
+      consecutiveFailures: this._stats.currentConsecutiveFailures
+    };
+    if (execution.startedAt) lastRun.startedAt = execution.startedAt;
+    if (durationMs !== null) {
+      lastRun.durationMs = durationMs;
+      // Keep the common shorthand available without changing the canonical
+      // field name (existing callers use `date`, result, and error).
+      Object.defineProperty(lastRun, "duration", {
+        value: durationMs,
+        enumerable: false,
+      });
+    }
     if (execution.error) {
       lastRun.error = execution.error;
     } else {
