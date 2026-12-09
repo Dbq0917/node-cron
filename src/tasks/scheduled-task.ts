@@ -18,6 +18,12 @@ export type TaskContext = {
   triggeredAt: Date;
   /** Why the execution was skipped. Present only on `execution:skipped`. */
   reason?: SkipReason;
+  /**
+   * Present only on `execution:skipped`: true when another owner currently
+   * holds the fire (`not-elected`/`in-progress`), false when the fire already
+   * completed. Lets a standby report "being handled" truthfully.
+   */
+  processing?: boolean;
   /** The daemon's exit error. Present only on `task:failed`. */
   error?: Error;
 }
@@ -89,8 +95,10 @@ export type TaskOptions = {
    * How late, in milliseconds, a scheduled execution may wake and still run
    * instead of being reported as missed. Long timers drift (OS sleep, GC,
    * throttling, clock skew), which on daily/weekly schedules can skip the run
-   * entirely. The tolerance is always capped to the gap to the next execution,
-   * so it can never run a slot twice. Defaults to 1000.
+   * entirely. The tolerance is always capped to the gap to the next execution.
+   * For distributed tasks it is also the startup catch-up window, so a
+   * replacement instance that comes up just after the slot still runs it;
+   * duplicate suppression is handled by the run coordinator. Defaults to 1000.
    */
   missedExecutionTolerance?: number,
   /**

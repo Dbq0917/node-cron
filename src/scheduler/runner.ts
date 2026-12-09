@@ -4,7 +4,8 @@ import { TrackedPromise } from "../promise/tracked-promise";
 import { Execution } from "../tasks/scheduled-task";
 import { TimeMatcher } from "../time/time-matcher";
 import { planBeat } from "./plan-beat";
-import { RunCoordinator, SkipReason } from "../coordinator/run-coordinator";
+import { RunClaim, RunCoordinator, SkipReason } from "../coordinator/run-coordinator";
+import { acceptLocalRun, completeLocalRun } from "../coordinator/run-ledger";
 
 /**
  * How late, in milliseconds, a heartbeat may wake and still run the slot it was
@@ -127,9 +128,22 @@ export class Runner {
     }
 
     const key = `${this.coordinatorKeyPrefix}:${slot.toISOString()}`;
+    const owner = this.runCoordinator;
+    if (typeof this.runCoordinator.claim === 'function') {
+      await this.runClaimed(slot, key, run);
+      return;
+    }
+
+    const shouldRun = this.runCoordinator.shouldRun;
+    if (!shouldRun) {
+      this.logger.error('Run coordinator has neither claim() nor shouldRun(); skipping execution (fail-closed)');
+      this.emitSkipped(slot, 'coordinator-error');
+      return;
+    }
+
     let allowed: boolean;
     try {
-      allowed = await this.runCoordinator.shouldRun(key, this.coordinatorTtl);
+      allowed = await shouldRun.call(this.runCoordinator, key, this.coordinatorTtl);
     } catch (err: any) {
       this.logger.error('Run coordinator failed; skipping execution (fail-closed)', err);
       this.emitSkipped(slot, 'coordinator-error');
@@ -141,11 +155,59 @@ export class Runner {
       return;
     }
 
+    const decision = acceptLocalRun(key, owner);
+    if (!decision.accepted) {
+      this.emitSkipped(slot, decision.state === 'running' ? 'in-progress' : 'already-completed');
+      return;
+    }
+
     try {
       await run();
     } finally {
+      completeLocalRun(key, owner);
       try {
         await this.runCoordinator.onComplete?.(key);
+      } catch (err: any) {
+        this.logger.error('Run coordinator onComplete failed', err);
+      }
+    }
+  }
+
+  /**
+   * Completion-aware path used by coordinators that expose `claim`. A running
+   * claim means another owner is genuinely handling the fire, so this instance
+   * skips at once (and reports `in-progress`); a completed claim means the fire
+   * already finished and must never be replayed during handover. A new leader
+   * takes over through the normal startup catch-up window.
+   */
+  private async runClaimed(slot: Date, key: string, run: () => Promise<any>): Promise<void> {
+    const owner = this.runCoordinator;
+    let raw: RunClaim;
+    try {
+      raw = normalizeClaim(await this.runCoordinator!.claim!(key, this.coordinatorTtl));
+    } catch (err: any) {
+      this.logger.error('Run coordinator failed; skipping execution (fail-closed)', err);
+      this.emitSkipped(slot, 'coordinator-error');
+      return;
+    }
+
+    if (!raw.run) {
+      this.emitSkipped(slot, raw.state === 'completed' ? 'already-completed' : 'in-progress');
+      return;
+    }
+
+    const decision = acceptLocalRun(key, owner);
+    if (!decision.accepted) {
+      this.emitSkipped(slot, decision.state === 'running' ? 'in-progress' : 'already-completed');
+      return;
+    }
+
+    try {
+      await run();
+    } finally {
+      completeLocalRun(key, owner);
+      try {
+        await this.runCoordinator!.onComplete?.(key);
       } catch (err: any) {
         this.logger.error('Run coordinator onComplete failed', err);
       }
@@ -160,8 +222,18 @@ export class Runner {
   start() {
     this.running = true;
     let lastExecution: TrackedPromise<any>;
-    // The slot the current heartbeat is armed for.
-    let expectedNextExecution: Date = this.timeMatcher.getNextMatch(nowWithoutMs());
+    // The slot the current heartbeat is armed for. Start from just before now
+    // so a process that comes up after a slot boundary (a handover or a
+    // restart) can still run that slot within the missed-execution tolerance
+    // instead of silently skipping to the next occurrence.
+    const now = nowWithoutMs();
+    // Catch-up exists for fleet handover: a replacement process that starts a
+    // moment after the slot boundary still honours the fire. Plain single-box
+    // schedules keep their existing "next occurrence" startup semantics.
+    const catchUpFrom = this.runCoordinator
+      ? new Date(now.getTime() - this.missedExecutionTolerance - 1)
+      : now;
+    let expectedNextExecution: Date = this.timeMatcher.getNextMatch(catchUpFrom);
 
     const armHeartBeat = () => {
       if (this.running) {
@@ -368,6 +440,50 @@ async function runAsync(fn: OnFn, date: Date, onError: OnErrorFn){
   }catch (error: any) {
     onError(date, error);
   }
+}
+
+/**
+ * Accepts the documented RunClaim as well as the boolean and `acquired` forms
+ * older/custom coordinators may return, so adding `claim` does not force every
+ * provider to be rewritten at once.
+ */
+function normalizeClaim(value: any): RunClaim {
+  if (typeof value === 'boolean') {
+    return { run: value, state: 'running' };
+  }
+  if (value && value.run === true) {
+    return {
+      run: true,
+      state: 'running',
+      token: value.token,
+      startedAt: value.startedAt,
+    };
+  }
+  if (value && value.acquired === true) {
+    return { run: true, state: 'running' };
+  }
+  if (value && value.state === 'completed') {
+    return {
+      run: false,
+      state: 'completed',
+      startedAt: value.startedAt,
+      completedAt: value.completedAt,
+    };
+  }
+  if (value && value.run === false && value.state === 'completed') {
+    return {
+      run: false,
+      state: 'completed',
+      startedAt: value.startedAt,
+      completedAt: value.completedAt,
+    };
+  }
+  return {
+    run: false,
+    state: 'running',
+    startedAt: value?.startedAt,
+    retryAt: value?.retryAt,
+  };
 }
 
 function getDelay(nextRun: Date) {

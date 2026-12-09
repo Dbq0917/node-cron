@@ -110,6 +110,9 @@ function safelySerializeContext(context: TaskContext): TaskContext {
   if (context.reason) {
     safeContext.reason = context.reason;
   }
+  if (context.processing !== undefined) {
+    safeContext.processing = context.processing;
+  }
 
   /* v8 ignore next */
   if (context.task) {

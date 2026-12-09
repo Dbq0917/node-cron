@@ -47,6 +47,33 @@ cron.schedule('0 3 * * *', runNightlyBackup, {
 });
 ```
 
+The built-in env-var flag is a single designated runner, not HA. For a fleet
+that hands over between machines, use a completion-aware lease coordinator. It
+keeps a claim for the running fire, renews it while the task is in flight, and
+records completion instead of deleting the key, so a replacement instance can
+neither miss the slot nor replay it:
+
+```javascript
+import cron, { LeaseRunCoordinator } from 'node-cron';
+
+// Implement RunStore over your shared backend (Redis, database, etc.).
+// MemoryRunStore is the single-process default.
+cron.setRunCoordinator(new LeaseRunCoordinator(sharedStore, {
+  completionRetentionMs: 5 * 60_000,
+}));
+
+cron.schedule('0 8 * * *', sendMorningReminder, {
+  name: 'morning-reminder',
+  distributed: true,
+  missedExecutionTolerance: 5000, // handover catch-up window
+});
+```
+
+An instance that loses a fire reports `execution:skipped` with
+`reason: 'in-progress'` while another owner is running, or
+`reason: 'already-completed'` when that fire has finished. The context also
+carries `processing` for a quick "is somebody handling it?" check.
+
 ## Background Tasks
 
 Pass a file path instead of a function to run a job in an isolated forked process, so heavy work never blocks your event loop:

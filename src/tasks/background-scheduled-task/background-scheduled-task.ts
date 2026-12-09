@@ -503,7 +503,11 @@ class BackgroundScheduledTask implements ScheduledTask{
     let allowed = false;
     let error: string | undefined;
     try {
-      allowed = this.runCoordinator ? await this.runCoordinator.shouldRun(message.key, message.ttlMs) : false;
+      if (this.runCoordinator?.claim) {
+        allowed = (await this.runCoordinator.claim(message.key, message.ttlMs)).run;
+      } else if (this.runCoordinator?.shouldRun) {
+        allowed = await this.runCoordinator.shouldRun(message.key, message.ttlMs);
+      }
     } catch (err: any) {
       /* v8 ignore next */
       error = err?.message ?? String(err);
@@ -559,7 +563,10 @@ class BackgroundScheduledTask implements ScheduledTask{
       execution: execution
     }
 
-    if (reason) ctx.reason = reason;
+    if (reason) {
+      ctx.reason = reason;
+      ctx.processing = reason === 'not-elected' || reason === 'in-progress';
+    }
 
     return ctx;
   }

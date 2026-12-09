@@ -17,6 +17,7 @@ import validation, { parse as parseExpression, validateDetailed as validateDetai
 import BackgroundScheduledTask from "./tasks/background-scheduled-task/background-scheduled-task";
 import { setLogger } from "./logger";
 import { setRunCoordinator } from "./coordinator/run-coordinator";
+import { LeaseRunCoordinator, MemoryRunCoordinator, MemoryRunStore } from "./coordinator/lease-run-coordinator";
 
 import path from "path";
 import { pathToFileURL, fileURLToPath } from "url";
@@ -239,11 +240,13 @@ export const getTask = registry.get;
 
 export { setLogger } from './logger';
 export { setRunCoordinator } from './coordinator/run-coordinator';
+export { LeaseRunCoordinator, MemoryRunCoordinator, MemoryRunStore } from './coordinator/lease-run-coordinator';
 
 export type { ScheduledTask, TaskFn, TaskContext, TaskOptions, LastRun } from './tasks/scheduled-task';
 export type { Logger } from './logger';
 export type { ParsedFields, DetailedValidation, CronFieldError } from './pattern/validation/pattern-validation';
-export type { RunCoordinator, SkipReason } from './coordinator/run-coordinator';
+export type { RunCoordinator, RunClaim, RunState, SkipReason } from './coordinator/run-coordinator';
+export type { RunStore, LeaseRunCoordinatorOptions } from './coordinator/lease-run-coordinator';
 
 export interface NodeCron {
   schedule: typeof schedule;
@@ -255,6 +258,9 @@ export interface NodeCron {
   getTask: typeof getTask;
   setLogger: typeof setLogger;
   setRunCoordinator: typeof setRunCoordinator;
+  LeaseRunCoordinator: typeof LeaseRunCoordinator;
+  MemoryRunCoordinator: typeof MemoryRunCoordinator;
+  MemoryRunStore: typeof MemoryRunStore;
   shutdown: typeof shutdown;
 }
 
@@ -268,6 +274,9 @@ export const nodeCron: NodeCron = {
   getTask,
   setLogger,
   setRunCoordinator,
+  LeaseRunCoordinator,
+  MemoryRunCoordinator,
+  MemoryRunStore,
   shutdown,
 };
 

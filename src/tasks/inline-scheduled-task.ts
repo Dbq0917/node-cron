@@ -275,7 +275,10 @@ export class InlineScheduledTask implements ScheduledTask {
       execution: execution
     }
 
-    if (reason) ctx.reason = reason;
+    if (reason) {
+      ctx.reason = reason;
+      ctx.processing = reason === 'not-elected' || reason === 'in-progress';
+    }
 
     return ctx;
   }
