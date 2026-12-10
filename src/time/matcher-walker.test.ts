@@ -66,14 +66,25 @@ describe('matcher-walker', function(){
     expect(m.toISO()).toBe('2026-10-01T00:00:00.000Z');
   });
 
-  it('match on next weekday', function(){
+  it('matches either restricted day-of-month or weekday field', function(){
     const baseDate = new Date(Date.UTC(2025, 4, 2, 0, 0, 0));
 
     const mw = createWalker("0 0 0 2 may wednesday", baseDate, 'Etc/UTC');
 
-    expect(mw.isMatching()).toBe(false);
+    // May 2, 2025 is a Friday, so the day-of-month branch matches immediately.
+    expect(mw.isMatching()).toBe(true);
     const m = mw.matchNext();
-    expect(m.toISO()).toBe('2029-05-02T00:00:00.000Z');
+    // The base instant is the matching May 2 slot; the next union match is
+    // the Wednesday branch on May 7.
+    expect(m.toISO()).toBe('2025-05-07T00:00:00.000Z');
+  });
+
+  it('finds the day-of-month branch before a later weekday branch', function(){
+    const baseDate = new Date(Date.UTC(2025, 4, 1, 0, 0, 0));
+    const mw = createWalker("0 0 0 2 may wednesday", baseDate, 'Etc/UTC');
+
+    expect(mw.isMatching()).toBe(false);
+    expect(mw.matchNext().toISO()).toBe('2025-05-02T00:00:00.000Z');
   });
 
   it('should match next Sunday at 03:43 from Aug 4th 2025', function(){

@@ -1,7 +1,14 @@
 import { LocalizedTime, localTimeToTimestamp } from './localized-time';
 import { TimeMatcher } from './time-matcher';
-import { matchesDayOfMonth, DayOfMonthField } from './day-of-month';
-import { matchesDayOfWeek, DayOfWeekField } from './day-of-week';
+import {
+  matchesCombinedCalendarDay,
+  type DayFieldCombination,
+} from './day-combination';
+import {
+  isImpossibleDayOfMonthCombination,
+  type DayOfMonthField,
+} from './day-of-month';
+import type { DayOfWeekField } from './day-of-week';
 
 // Upper bound on the calendar search before giving up. A century is far beyond
 // any real recurrence (the calendar repeats within 28 years) and the loop is
@@ -19,6 +26,7 @@ export class MatcherWalker {
   private readonly days: DayOfMonthField;
   private readonly months: number[];
   private readonly weekdays: DayOfWeekField;
+  private readonly dayCombination: DayFieldCombination;
 
   constructor(timeMatcher: TimeMatcher, baseDate: Date, timezone?: string) {
     this.baseDate = baseDate;
@@ -32,6 +40,7 @@ export class MatcherWalker {
     this.days = expressions[3];
     this.months = expressions[4];
     this.weekdays = expressions[5];
+    this.dayCombination = timeMatcher.dayCombination;
   }
 
   isMatching() {
@@ -44,15 +53,25 @@ export class MatcherWalker {
    *
    * Instead of scanning time tick by tick, it infers candidates directly from
    * the cron fields: it walks the calendar day by day (a Y/M/D is the same
-   * weekday in every timezone), and on each day that satisfies month and
-   * day-of-month it tries the matching times in ascending order. Each candidate
+   * weekday in every timezone), and on each day that satisfies the month and
+   * the combined day fields it tries the matching times in ascending order. Each candidate
    * is materialized to a real instant in the timezone and confirmed with the
    * real matcher, which both enforces the weekday constraint and rejects
    * non-existent local times (the DST spring-forward gap) by construction.
    */
   matchNext(): LocalizedTime {
     const months = this.months;
-    const days = this.days;
+
+    // An open-ended weekday field cannot rescue an impossible numeric
+    // day-of-month/month combination under intersection. Fail immediately
+    // instead of walking the century bound; union mode may still have a valid
+    // restricted weekday branch, so leave that search to the calendar loop.
+    if (
+      this.dayCombination === 'intersection' &&
+      isImpossibleDayOfMonthCombination(this.days, this.months)
+    ) {
+      throw new Error('Could not find next matching date within reasonable time range');
+    }
 
     const baseMs = Math.floor(this.baseDate.getTime() / 1000) * 1000;
     const baseParts = new LocalizedTime(new Date(baseMs), this.timezone).getParts();
@@ -60,12 +79,12 @@ export class MatcherWalker {
     let { year, month, day } = baseParts;
 
     for (let i = 0; i < MAX_DAYS; i++) {
-      // Pre-check month, day-of-month and weekday before the (potentially
-      // 86,400-wide) time-of-day scan. The weekday check mirrors match()
-      // exactly, so it only skips days that would be rejected anyway, and it
-      // avoids scanning every time on a day whose weekday can't match (e.g.
-      // `* * * 15 * 1`, the 15th only when it is a Monday).
-      if (months.includes(month) && matchesDayOfMonth(days, year, month, day) && this.matchesWeekday(year, month, day)) {
+      // Pre-check month and the combined day fields before the (potentially
+      // 86,400-wide) time-of-day scan. This mirrors match() exactly, so it
+      // only enters time scanning on days the real matcher can accept. With
+      // two restricted day fields the predicate is a union: either the
+      // day-of-month branch or the weekday branch is enough.
+      if (months.includes(month) && this.matchesCalendarDay(year, month, day)) {
         // On the base day the result must be strictly after the base instant;
         // on later days any matching time of day qualifies.
         const lowerBound = i === 0 ? baseParts : null;
@@ -124,16 +143,23 @@ export class MatcherWalker {
   }
 
   /**
-   * Whether the calendar day matches the weekday field, including any
-   * `<weekday>L` (last weekday) and `<weekday>#<nth>` (nth weekday) tokens. A
-   * given Y/M/D has the same weekday in every timezone, so it is computed
-   * arithmetically. `getUTCDay()` and the converted weekday field share the same
-   * 0-6 (Sunday=0) space, so this matches what match() computes, making it a
-   * safe pre-filter.
+   * Whether the calendar day satisfies the combined day-of-month and
+   * day-of-week fields. Extended tokens such as `L`, `nW`, `<weekday>L`, and
+   * `<weekday>#<nth>` are resolved by the shared matchers. A given Y/M/D has
+   * the same weekday in every timezone, so `getUTCDay()` uses the same 0-6
+   * (Sunday=0) space as the converted weekday field and mirrors TimeMatcher.
    */
-  private matchesWeekday(year: number, month: number, day: number): boolean {
+  private matchesCalendarDay(year: number, month: number, day: number): boolean {
     const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
-    return matchesDayOfWeek(this.weekdays, year, month, day, weekday);
+    return matchesCombinedCalendarDay(
+      this.dayCombination,
+      this.days,
+      year,
+      month,
+      day,
+      this.weekdays,
+      weekday,
+    );
   }
 }
 

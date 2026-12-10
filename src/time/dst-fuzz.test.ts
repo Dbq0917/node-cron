@@ -102,14 +102,14 @@ describe('getNextMatch fuzzing', function () {
     }
   });
 
-  it('a dense expression with a day-of-month + weekday constraint resolves fast', function () {
-    // Regression: `* * * 15 * 1` (the 15th only when it is a Monday) used to
-    // scan all 86,400 times of day on every non-Monday 15th (~5 minutes). The
-    // weekday pre-check in the walker skips those days outright.
+  it('a dense union day expression resolves fast', function () {
+    // With both day fields restricted, `* * * 15 * 1` is the union of the
+    // 15th and every Monday. The walker pre-filters calendar days and then
+    // resolves the first dense time on the first matching day.
     const start = Date.now();
     const next = new TimeMatcher('* * * 15 * 1', 'America/New_York')
       .getNextMatch(new Date('2025-01-01T00:00:00Z'));
-    expect(next.toISOString()).toBe('2025-09-15T04:00:00.000Z'); // first Monday the 15th
+    expect(next.toISOString()).toBe('2025-01-06T05:00:00.000Z'); // first Monday after the base
     expect(Date.now() - start).toBeLessThan(1000);
   });
 

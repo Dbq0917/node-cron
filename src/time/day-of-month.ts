@@ -80,3 +80,28 @@ export function matchesDayOfMonth(
   }
   return false;
 }
+
+/**
+ * Largest day number that can occur in each 1-based month. February is counted
+ * as 29 so leap-year dates such as Feb 29 remain possible.
+ */
+const MAX_DAYS_IN_MONTH: Record<number, number> = {
+  1: 31, 2: 29, 3: 31, 4: 30, 5: 31, 6: 30,
+  7: 31, 8: 31, 9: 30, 10: 31, 11: 30, 12: 31,
+};
+
+/**
+ * Whether every numeric day in `dayOfMonth` is larger than every day available
+ * in every listed month (e.g. day 31 with only February). Date-dependent
+ * tokens (`L`, `nW`, `L-n`) are always treated as potentially resolvable.
+ */
+export function isImpossibleDayOfMonthCombination(
+  dayOfMonth: DayOfMonthField,
+  months: number[],
+): boolean {
+  const numericDays = dayOfMonth.filter((day): day is number => typeof day === 'number');
+  if (numericDays.length !== dayOfMonth.length) return false;
+  return !months.some((month) =>
+    numericDays.some((day) => day <= MAX_DAYS_IN_MONTH[month]),
+  );
+}

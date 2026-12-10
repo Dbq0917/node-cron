@@ -114,6 +114,8 @@ All events: `task:started`, `task:stopped`, `task:destroyed`, `task:failed`, `ex
 | month        | 1-12 (or names)                   |
 | day of week  | 0-7 (or names, 0 or 7 are Sunday; `2#3`, `5L`) |
 
+When both day-of-month and day-of-week are restricted, node-cron uses the standard cron union rule: a run occurs on every matching day-of-month and every matching weekday. If one day field is `*` or `?`, the other field alone determines the day. For example, `0 0 13 * 5` fires on the 13th and on every Friday; a Friday that is also the 13th remains one scheduled instant.
+
 Supports ranges (`1-5`), steps (`*/2`), lists (`1,15`), named months/weekdays, `L` (last day of month), `L-n` (offset from the last day), `#` (nth weekday), `<weekday>L` (last weekday of month), `W` (nearest weekday), and `?` (alias for `*` in the day fields, for Quartz-style expressions). See the [Cron Syntax guide](https://nodecron.com/cron-syntax).
 
 An inverted range wraps around the field instead of being rejected: `22-2` in the hour field means 22:00 through 02:59 (22,23,0,1,2), and `sat-sun` in the day-of-week field means saturday,sunday.
@@ -122,9 +124,9 @@ The `W` modifier in the day-of-month field fires on the nearest weekday (Monday-
 
 The `L-n` form fires `n` days before the last day of the month (`L-3` is the third-to-last day). In months where the offset reaches before the 1st (e.g. `L-29` in February), it simply does not fire that month.
 
-> **Note on Quartz:** `L`, `L-n`, `W`, `LW`, `#`, `<weekday>L` and `?` are borrowed from [Quartz](https://www.quartz-scheduler.org/), but node-cron is **not** Quartz-compatible. Two differences matter:
+> **Note on Quartz:** `L`, `L-n`, `W`, `LW`, `#`, `<weekday>L` and `?` are inspired by [Quartz](https://www.quartz-scheduler.org/), but node-cron is **not** Quartz-compatible. Two differences matter:
 > - **Day-of-week numbering** is standard cron, not Quartz: `0-7` with `0`/`7` = Sunday and `1` = Monday. In Quartz `1` = Sunday, so the same numeric weekday fires on a different day.
-> - **day-of-month and day-of-week** are combined with **AND** (both must match), and may both be set; Quartz instead treats them as mutually exclusive and requires `?` in one of them.
+> - **day-of-month and day-of-week** use standard cron union semantics when both are restricted: either condition may match. Quartz instead treats them as mutually exclusive and requires `?` in one of them.
 >
 > `?` is accepted purely as an alias for `*` in the day fields so Quartz-style expressions parse, not as a semantic compatibility guarantee.
 
